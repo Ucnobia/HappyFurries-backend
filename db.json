@@ -1,0 +1,46 @@
+{
+  "pets": [
+    {
+      "id": 1,
+      "name": "Perry",
+      "species": "Dog",
+      "breed": "Labrador",
+      "colorHex": "#4CAF50",
+      "weightKg": 12.5,
+      "foodBrand": "Royal Canin",
+      "foodBagWeightKg": 3.0,
+      "dailyFoodGrams": 200,
+      "notes": "Le encanta jugar con pelotas"
+    },
+    {
+      "id": 2,
+      "name": "Mia",
+      "species": "Cat",
+      "breed": "Siamese",
+      "colorHex": "#7C3AED",
+      "weightKg": 4.2,
+      "foodBrand": "Whiskas",
+      "foodBagWeightKg": 1.5,
+      "dailyFoodGrams": 80,
+      "notes": "Muy cariñosa por las mañanas"
+    }
+  ],
+  "events": [
+    {
+      "id": 1,
+      "petId": 1,
+      "title": "Visita al veterinario",
+      "date": "2026-05-20",
+      "time": "10:00",
+      "description": "Revisión anual y vacunas"
+    },
+    {
+      "id": 2,
+      "petId": 2,
+      "title": "Baño y peluquería",
+      "date": "2026-05-22",
+      "time": "12:00",
+      "description": null
+    }
+  ]
+}

@@ -6,224 +6,189 @@ const path = require("path");
 const app = express();
 const PORT = 3000;
 
-// Ruta al archivo db.json
+
+// DB_PATH apunta al fichero db.json que está en la misma carpeta.
+// Ahí se guardan mascotas y eventos.
+
 const DB_PATH = path.join(__dirname, "db.json");
 
-// Middleware
+
+// Middleware: se ejecuta en todas las peticiones.
+//   cors()         → permite que la app Android nos llame
+//   express.json() → permite leer el cuerpo JSON de las peticiones
+
 app.use(cors());
 app.use(express.json());
 
-// -------------------- Helpers --------------------
+
+// HELPERS
+
 
 function readDB() {
-    const raw = fs.readFileSync(DB_PATH, "utf8");
+    const raw = fs.readFileSync(
+        DB_PATH, "utf8");
     return JSON.parse(raw);
 }
 
 function writeDB(data) {
-    fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2), "utf8");
+    fs.writeFileSync(DB_PATH, JSON.stringify(
+        data, null, 2), "utf8");
 }
 
-// Token súper simple (solo para FP)
-function generateToken(userId) {
-    return `fake-token-${userId}-${Date.now()}`;
-}
 
-// Middleware de autenticación simple
-function authMiddleware(req, res, next) {
-    const authHeader = req.headers["authorization"];
-    if (!authHeader) {
-        return res.status(401).json({ error: "No token provided" });
-    }
+// RUTAS DE MASCOTAS
 
-    const parts = authHeader.split(" ");
-    if (parts.length !== 2 || parts[0] !== "Bearer") {
-        return res.status(401).json({ error: "Invalid token format" });
-    }
 
-    const token = parts[1];
-    if (!token.startsWith("fake-token-")) {
-        return res.status(401).json({ error: "Invalid token" });
-    }
-
-    next();
-}
-
-// -------------------- Rutas de autenticación --------------------
-
-app.post("/login", (req, res) => {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-        return res
-            .status(400)
-            .json({ error: "Email y password son obligatorios" });
-    }
-
-    const db = readDB();
-    const user = db.users.find(
-        (u) => u.email === email && u.password === password
-    );
-
-    if (!user) {
-        return res.status(401).json({ error: "Credenciales inválidas" });
-    }
-
-    const token = generateToken(user.id);
-
-    return res.json({
-        message: "Login correcto",
-        token,
-        user: {
-            id: user.id,
-            email: user.email,
-        },
-    });
-});
-
-// -------------------- Rutas de mascotas (pets) --------------------
-
-app.get("/pets", authMiddleware, (req, res) => {
+// GET /pets — Devuelve todas las mascotas
+app.get("/pets", (req,
+                  res) => {
     const db = readDB();
     res.json(db.pets);
 });
 
-app.get("/pets/:id", authMiddleware, (req, res) => {
+// GET /pets/:id — Devuelve una mascota por ID
+app.get("/pets/:id", (req,
+                      res) => {
     const db = readDB();
     const id = parseInt(req.params.id, 10);
-    const pet = db.pets.find((p) => p.id === id);
-
-    if (!pet) {
-        return res.status(404).json({ error: "Mascota no encontrada" });
-    }
-
+    const pet = db.pets.find(p => p.id === id);
+    if (!pet) return res.status(404).json({ error: "Mascota no encontrada" });
     res.json(pet);
 });
 
-app.post("/pets", authMiddleware, (req, res) => {
-    const { name, type, age, ownerName } = req.body;
+// POST /pets — Crea una nueva mascota
+// Obligatorios: name, species
+app.post("/pets", (req,
+                   res) => {
+    const { name, species, breed, colorHex,
+            weightKg, foodBrand, foodBagWeightKg, dailyFoodGrams, notes
+    } = req.body;
 
-    if (!name || !type) {
-        return res
-            .status(400)
-            .json({ error: "name y type son obligatorios" });
+    if (!name || !species) {
+        return res.status(400).json({
+            error: "name y species son obligatorios" });
     }
 
     const db = readDB();
-    const newId =
-        db.pets.length > 0 ? Math.max(...db.pets.map((p) => p.id)) + 1 : 1;
+    const newId = db.pets.length > 0 ? Math.max(
+        ...db.pets.map(p => p.id)) + 1 : 1;
 
     const newPet = {
         id: newId,
         name,
-        type,
-        age: age ?? null,
-        ownerName: ownerName ?? null,
+        species,
+        breed:           breed           ?? null,
+        colorHex:        colorHex        ?? "#4CAF50",
+        weightKg:        weightKg        ?? 0,
+        foodBrand:       foodBrand       ?? null,
+        foodBagWeightKg: foodBagWeightKg ?? null,
+        dailyFoodGrams:  dailyFoodGrams  ?? null,
+        notes:           notes           ?? null
     };
 
     db.pets.push(newPet);
     writeDB(db);
-
     res.status(201).json(newPet);
 });
 
-app.put("/pets/:id", authMiddleware, (req, res) => {
+// PUT /pets/:id — Actualiza una mascota
+
+app.put("/pets/:id", (req,
+                      res) => {
     const id = parseInt(req.params.id, 10);
-    const { name, type, age, ownerName } = req.body;
-
     const db = readDB();
-    const index = db.pets.findIndex((p) => p.id === id);
+    const index = db.pets.findIndex(p => p.id === id);
+    if (index === -1) return res.status(404).json({
+        error: "Mascota no encontrada" });
 
-    if (index === -1) {
-        return res.status(404).json({ error: "Mascota no encontrada" });
-    }
-
-    const pet = db.pets[index];
-
-    db.pets[index] = {
-        ...pet,
-        name: name ?? pet.name,
-        type: type ?? pet.type,
-        age: age ?? pet.age,
-        ownerName: ownerName ?? pet.ownerName,
-    };
-
+    db.pets[index] = { ...db.pets[index], ...req.body, id };
     writeDB(db);
-
     res.json(db.pets[index]);
 });
 
-app.delete("/pets/:id", authMiddleware, (req, res) => {
-    const id = parseInt(req.params.id, 10);
+
+// RUTAS DE EVENTOS
+
+
+// GET /events — Devuelve eventos, con filtros opcionales:
+//   ?petId=1                   → solo de esa mascota
+//   ?date=2026-05-20           → solo de ese día
+//   ?petId=1&date=2026-05-20   → combinado
+app.get("/events", (req,
+                    res) => {
     const db = readDB();
-    const index = db.pets.findIndex((p) => p.id === id);
+    const { petId, date } = req.query;
 
-    if (index === -1) {
-        return res.status(404).json({ error: "Mascota no encontrada" });
-    }
+    let events = db.events;
+    if (petId) events = events.filter(e => e.petId === parseInt(petId, 10));
+    if (date)  events = events.filter(e => e.date === date);
 
-    const deleted = db.pets.splice(index, 1)[0];
-    writeDB(db);
+    events.sort((a, b) => {
+        const d = a.date.localeCompare(b.date);
+        return d !== 0 ? d : a.time.localeCompare(b.time);
+    });
 
-    res.json({ message: "Mascota eliminada", pet: deleted });
+    res.json(events);
 });
 
-// -------------------- Rutas de eventos --------------------
+// POST /events — Crea un nuevo evento
+// Obligatorios: petId, title, date, time
+app.post("/events", (req,
+                     res) => {
+    const { petId, title, date, time, description } = req.body;
 
-app.get("/events", authMiddleware, (req, res) => {
-    const db = readDB();
-    res.json(db.events);
-});
-
-app.post("/events", authMiddleware, (req, res) => {
-    const { title, date, description, petId } = req.body;
-
-    if (!title || !date) {
-        return res
-            .status(400)
-            .json({ error: "title y date son obligatorios" });
+    if (!petId || !title || !date || !time) {
+        return res.status(400).json({
+            error: "petId, title, date y time son obligatorios" });
     }
 
     const db = readDB();
-    const newId =
-        db.events.length > 0 ? Math.max(...db.events.map((e) => e.id)) + 1 : 1;
+    const pet = db.pets.find(p => p.id === parseInt(petId, 10));
+    if (!pet) return res.status(404).json({
+        error: "La mascota no existe" });
+
+    const newId = db.events.length > 0 ?
+        Math.max(...db.events.map(e => e.id)) + 1 : 1;
 
     const newEvent = {
         id: newId,
+        petId: parseInt(petId, 10),
         title,
         date,
-        description: description ?? null,
-        petId: petId ?? null,
+        time,
+        description: description ?? null
     };
 
     db.events.push(newEvent);
     writeDB(db);
-
     res.status(201).json(newEvent);
 });
 
-app.delete("/events/:id", authMiddleware, (req, res) => {
+// DELETE /events/:id — Elimina un evento
+app.delete("/events/:id", (req,
+                           res) => {
     const id = parseInt(req.params.id, 10);
     const db = readDB();
-    const index = db.events.findIndex((e) => e.id === id);
-
-    if (index === -1) {
-        return res.status(404).json({ error: "Evento no encontrado" });
-    }
+    const index = db.events.findIndex(e => e.id === id);
+    if (index === -1) return res.status(404).json({
+        error: "Evento no encontrado" });
 
     const deleted = db.events.splice(index, 1)[0];
     writeDB(db);
-
     res.json({ message: "Evento eliminado", event: deleted });
 });
 
-// -------------------- Ruta de prueba --------------------
+
+// RUTA DE PRUEBA
 
 app.get("/", (req, res) => {
-    res.send("HappyFurries backend is running 🐾");
+    res.send("HappyFurries backend is running ");
 });
+ 
 
-// -------------------- Arrancar servidor --------------------
+// ARRANCAR EL SERVIDOR
+
+// Desde el emulador Android accede con: http://10.0.2.2:3000
 
 app.listen(PORT, () => {
     console.log(`Servidor escuchando en http://localhost:${PORT}`);
