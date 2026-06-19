@@ -1,195 +1,309 @@
 const express = require("express");
 const cors = require("cors");
-const fs = require("fs");
+const Database = require("better-sqlite3");
 const path = require("path");
 
 const app = express();
 const PORT = 3000;
 
+// DB_PATH apunta al fichero happyfurries.db en la misma carpeta.
+// SQLite gestiona la persistencia de forma más robusta que JSON.
+const DB_PATH = path.join(__dirname, "happyfurries.db");
 
-// DB_PATH apunta al fichero db.json que está en la misma carpeta.
-// Ahí se guardan mascotas y eventos.
-
-const DB_PATH = path.join(__dirname, "db.json");
-
-
-// Middleware: se ejecuta en todas las peticiones.
-//   cors()         → permite que la app Android nos llame
-//   express.json() → permite leer el cuerpo JSON de las peticiones
-
+// Middleware
 app.use(cors());
 app.use(express.json());
 
-
-// HELPERS
-
-
-function readDB() {
-    const raw = fs.readFileSync(
-        DB_PATH, "utf8");
-    return JSON.parse(raw);
+// LOGGER — registra método, ruta y fecha/hora de cada petición
+function requestLogger(req, res, next) {
+    const timestamp = new Date().toLocaleString("es-ES");
+    console.log(`[${timestamp}] ${req.method} ${req.url}`);
+    next();
 }
 
-function writeDB(data) {
-    fs.writeFileSync(DB_PATH, JSON.stringify(
-        data, null, 2), "utf8");
+app.use(requestLogger);
+
+// BASE DE DATOS — conexión y creación de tablas al arrancar.
+// CREATE TABLE IF NOT EXISTS garantiza que solo se crean una vez.
+const db = new Database(DB_PATH);
+
+db.exec(`
+    CREATE TABLE IF NOT EXISTS pets (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        name            TEXT    NOT NULL,
+        species         TEXT    NOT NULL,
+        breed           TEXT,
+        colorHex        TEXT    DEFAULT '#4CAF50',
+        weightKg        REAL    DEFAULT 0,
+        foodBrand       TEXT,
+        foodBagWeightKg REAL,
+        dailyFoodGrams  INTEGER,
+        notes           TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS events (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        petId       INTEGER NOT NULL,
+        title       TEXT    NOT NULL,
+        date        TEXT    NOT NULL,
+        time        TEXT    NOT NULL,
+        description TEXT,
+        FOREIGN KEY (petId) REFERENCES pets(id)
+    );
+`);
+
+
+// VALIDACIONES
+
+function isValidDate(date) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(date);
+}
+
+function isValidTime(time) {
+    return /^\d{2}:\d{2}$/.test(time);
+}
+
+function validateRequired(fields) {
+    return Object.entries(fields)
+        .filter(([_, value]) => !value)
+        .map(([key]) => key);
 }
 
 
 // RUTAS DE MASCOTAS
 
 
-// GET /pets — Devuelve todas las mascotas
-app.get("/pets", (req,
-                  res) => {
-    const db = readDB();
-    res.json(db.pets);
+// GET /pets — Devuelve todas las mascotas, filtro opcional por nombre
+app.get("/pets", (req, res) => {
+    const { search } = req.query;
+
+    let query = "SELECT * FROM pets WHERE 1=1";
+    const params = [];
+
+    // Filtro por nombre
+    if (search) { query += " AND name LIKE ?"; params.push(`%${search}%`); }
+
+    const pets = db.prepare(query).all(...params);
+    res.json(pets);
 });
 
 // GET /pets/:id — Devuelve una mascota por ID
-app.get("/pets/:id", (req,
-                      res) => {
-    const db = readDB();
+app.get("/pets/:id", (req, res) => {
     const id = parseInt(req.params.id, 10);
-    const pet = db.pets.find(p => p.id === id);
-    if (!pet) return res.status(404).json({ error: "Mascota no encontrada" });
+    const pet = db.prepare("SELECT * FROM pets WHERE id = ?").get(id);
+    if (!pet) return res.status(404).json({ error: "Pet not found" });
     res.json(pet);
 });
 
 // POST /pets — Crea una nueva mascota
 // Obligatorios: name, species
-app.post("/pets", (req,
-                   res) => {
+app.post("/pets", (req, res) => {
     const { name, species, breed, colorHex,
-            weightKg, foodBrand, foodBagWeightKg, dailyFoodGrams, notes
+        weightKg, foodBrand, foodBagWeightKg, dailyFoodGrams, notes
     } = req.body;
 
     if (!name || !species) {
-        return res.status(400).json({
-            error: "name y species son obligatorios" });
+        return res.status(400).json({ error: "name and species are required" });
     }
 
-    const db = readDB();
-    const newId = db.pets.length > 0 ? Math.max(
-        ...db.pets.map(p => p.id)) + 1 : 1;
-
-    const newPet = {
-        id: newId,
+    const result = db.prepare(`
+        INSERT INTO pets (name, species, breed, colorHex, weightKg, foodBrand, foodBagWeightKg, dailyFoodGrams, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
         name,
         species,
-        breed:           breed           ?? null,
-        colorHex:        colorHex        ?? "#4CAF50",
-        weightKg:        weightKg        ?? 0,
-        foodBrand:       foodBrand       ?? null,
-        foodBagWeightKg: foodBagWeightKg ?? null,
-        dailyFoodGrams:  dailyFoodGrams  ?? null,
-        notes:           notes           ?? null
-    };
+        breed           ?? null,
+        colorHex        ?? "#4CAF50",
+        weightKg        ?? 0,
+        foodBrand       ?? null,
+        foodBagWeightKg ?? null,
+        dailyFoodGrams  ?? null,
+        notes           ?? null
+    );
 
-    db.pets.push(newPet);
-    writeDB(db);
+    const newPet = db.prepare("SELECT * FROM pets WHERE id = ?").get(result.lastInsertRowid);
     res.status(201).json(newPet);
 });
 
 // PUT /pets/:id — Actualiza una mascota
-
-app.put("/pets/:id", (req,
-                      res) => {
+app.put("/pets/:id", (req, res) => {
     const id = parseInt(req.params.id, 10);
-    const db = readDB();
-    const index = db.pets.findIndex(p => p.id === id);
-    if (index === -1) return res.status(404).json({
-        error: "Mascota no encontrada" });
+    const pet = db.prepare("SELECT * FROM pets WHERE id = ?").get(id);
+    if (!pet) return res.status(404).json({ error: "Pet not found" });
 
-    db.pets[index] = { ...db.pets[index], ...req.body, id };
-    writeDB(db);
-    res.json(db.pets[index]);
+    const { name, species, breed, colorHex,
+        weightKg, foodBrand, foodBagWeightKg, dailyFoodGrams, notes
+    } = req.body;
+
+    db.prepare(`
+        UPDATE pets SET
+            name            = ?,
+            species         = ?,
+            breed           = ?,
+            colorHex        = ?,
+            weightKg        = ?,
+            foodBrand       = ?,
+            foodBagWeightKg = ?,
+            dailyFoodGrams  = ?,
+            notes           = ?
+        WHERE id = ?
+    `).run(
+        name            ?? pet.name,
+        species         ?? pet.species,
+        breed           ?? pet.breed,
+        colorHex        ?? pet.colorHex,
+        weightKg        ?? pet.weightKg,
+        foodBrand       ?? pet.foodBrand,
+        foodBagWeightKg ?? pet.foodBagWeightKg,
+        dailyFoodGrams  ?? pet.dailyFoodGrams,
+        notes           ?? pet.notes,
+        id
+    );
+
+    const updated = db.prepare("SELECT * FROM pets WHERE id = ?").get(id);
+    res.json(updated);
 });
 
 
 // RUTAS DE EVENTOS
 
 
-// GET /events — Devuelve eventos, con filtros opcionales:
-//   ?petId=1                   → solo de esa mascota
-//   ?date=2026-05-20           → solo de ese día
-//   ?petId=1&date=2026-05-20   → combinado
-app.get("/events", (req,
-                    res) => {
-    const db = readDB();
-    const { petId, date } = req.query;
+// GET /events — Devuelve eventos con filtros opcionales:
+//   Todos los filtros son combinables
+app.get("/events", (req, res) => {
+    const { petId, date, dateFrom, dateTo, search } = req.query;
 
-    let events = db.events;
-    if (petId) events = events.filter(e => e.petId === parseInt(petId, 10));
-    if (date)  events = events.filter(e => e.date === date);
+    let query = "SELECT * FROM events WHERE 1=1";
+    const params = [];
 
-    events.sort((a, b) => {
-        const d = a.date.localeCompare(b.date);
-        return d !== 0 ? d : a.time.localeCompare(b.time);
-    });
+    // Filtro por mascota
+    if (petId)    { query += " AND petId = ?";    params.push(parseInt(petId, 10)); }
+    // Filtro por día exacto
+    if (date)     { query += " AND date = ?";      params.push(date); }
+    // Filtro por rango de fechas
+    if (dateFrom) { query += " AND date >= ?";     params.push(dateFrom); }
+    if (dateTo)   { query += " AND date <= ?";     params.push(dateTo); }
+    // Filtro por título
+    if (search)   { query += " AND title LIKE ?";  params.push(`%${search}%`); }
 
+    query += " ORDER BY date, time";
+
+    const events = db.prepare(query).all(...params);
     res.json(events);
 });
 
 // POST /events — Crea un nuevo evento
 // Obligatorios: petId, title, date, time
-app.post("/events", (req,
-                     res) => {
+app.post("/events", (req, res) => {
     const { petId, title, date, time, description } = req.body;
 
-    if (!petId || !title || !date || !time) {
-        return res.status(400).json({
-            error: "petId, title, date y time son obligatorios" });
+    const missing = validateRequired({ petId, title, date, time });
+    if (missing.length > 0) {
+        return res.status(400).json({ error: `Missing required fields: ${missing.join(", ")}` });
     }
 
-    const db = readDB();
-    const pet = db.pets.find(p => p.id === parseInt(petId, 10));
-    if (!pet) return res.status(404).json({
-        error: "La mascota no existe" });
+    if (!isValidDate(date)) {
+        return res.status(400).json({ error: "Invalid date format, use YYYY-MM-DD" });
+    }
+    if (!isValidTime(time)) {
+        return res.status(400).json({ error: "Invalid time format, use HH:mm" });
+    }
 
-    const newId = db.events.length > 0 ?
-        Math.max(...db.events.map(e => e.id)) + 1 : 1;
+    const pet = db.prepare("SELECT * FROM pets WHERE id = ?").get(parseInt(petId, 10));
+    if (!pet) return res.status(404).json({ error: "Pet not found" });
 
-    const newEvent = {
-        id: newId,
-        petId: parseInt(petId, 10),
-        title,
-        date,
-        time,
-        description: description ?? null
-    };
+    const result = db.prepare(`
+        INSERT INTO events (petId, title, date, time, description)
+        VALUES (?, ?, ?, ?, ?)
+    `).run(parseInt(petId, 10), title, date, time, description ?? null);
 
-    db.events.push(newEvent);
-    writeDB(db);
+    const newEvent = db.prepare("SELECT * FROM events WHERE id = ?").get(result.lastInsertRowid);
     res.status(201).json(newEvent);
 });
 
-// DELETE /events/:id — Elimina un evento
-app.delete("/events/:id", (req,
-                           res) => {
+// PUT /events/:id — Actualiza un evento existente
+app.put("/events/:id", (req, res) => {
     const id = parseInt(req.params.id, 10);
-    const db = readDB();
-    const index = db.events.findIndex(e => e.id === id);
-    if (index === -1) return res.status(404).json({
-        error: "Evento no encontrado" });
+    const event = db.prepare("SELECT * FROM events WHERE id = ?").get(id);
+    if (!event) return res.status(404).json({ error: "Event not found" });
 
-    const deleted = db.events.splice(index, 1)[0];
-    writeDB(db);
-    res.json({ message: "Evento eliminado", event: deleted });
+    const { title, date, time, description, petId } = req.body;
+
+    const missing = validateRequired({ title, date, time });
+    if (missing.length > 0) {
+        return res.status(400).json({ error: `Missing required fields: ${missing.join(", ")}` });
+    }
+
+    if (!isValidDate(date)) {
+        return res.status(400).json({ error: "Invalid date format, use YYYY-MM-DD" });
+    }
+    if (!isValidTime(time)) {
+        return res.status(400).json({ error: "Invalid time format, use HH:mm" });
+    }
+
+    db.prepare(`
+        UPDATE events SET title = ?, date = ?, time = ?, description = ?, petId = ?
+        WHERE id = ?
+    `).run(title, date, time, description ?? null, petId ?? event.petId, id);
+
+    const updated = db.prepare("SELECT * FROM events WHERE id = ?").get(id);
+    res.json(updated);
+});
+
+// DELETE /events/:id — Elimina un evento
+app.delete("/events/:id", (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    const event = db.prepare("SELECT * FROM events WHERE id = ?").get(id);
+    if (!event) return res.status(404).json({ error: "Event not found" });
+
+    db.prepare("DELETE FROM events WHERE id = ?").run(id);
+    res.json({ message: "Event deleted successfully", event });
+});
+
+
+// RUTAS DE ESTADÍSTICAS
+
+
+// GET /stats/totalPets — Total de mascotas registradas
+app.get("/stats/totalPets", (req, res) => {
+    const result = db.prepare("SELECT COUNT(*) as total FROM pets").get();
+    res.json({ totalPets: result.total });
+});
+
+// GET /stats/totalEvents — Total de eventos creados
+app.get("/stats/totalEvents", (req, res) => {
+    const result = db.prepare("SELECT COUNT(*) as total FROM events").get();
+    res.json({ totalEvents: result.total });
+});
+
+// GET /stats/upcomingEvents — Eventos con fecha >= hoy
+app.get("/stats/upcomingEvents", (req, res) => {
+    const events = db.prepare(
+        "SELECT * FROM events WHERE date >= date('now') ORDER BY date, time"
+    ).all();
+    res.json(events);
 });
 
 
 // RUTA DE PRUEBA
 
 app.get("/", (req, res) => {
-    res.send("HappyFurries backend is running ");
+    res.send("HappyFurries backend is running");
 });
- 
 
-// ARRANCAR EL SERVIDOR
 
+// MANEJO DE ERRORES — captura errores no controlados en las rutas
+function errorHandler(err, req, res, next) {
+    console.error("Unhandled error:", err.message);
+    res.status(500).json({ error: "Internal server error" });
+}
+
+app.use(errorHandler);
+
+
+// ARRANCAR SERVIDOR
 // Desde el emulador Android accede con: http://10.0.2.2:3000
 
 app.listen(PORT, () => {
-    console.log(`Servidor escuchando en http://localhost:${PORT}`);
+    console.log(`Server running at http://localhost:${PORT}`);
 });
